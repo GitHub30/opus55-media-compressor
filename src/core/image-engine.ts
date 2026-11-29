@@ -124,7 +124,14 @@ async function encodeGifStill(img: ImageData, colors: number, dither: ImageParam
   // GIF only supports binary transparency
   const pal = buildPalette(samples, Math.min(256, colors), false, alpha ? 1 : 0);
   let transparentIndex = -1;
-  if (alpha) { transparentIndex = pal.count; pal.count += 1; const r = new Uint8Array(pal.count * 4); r.set(pal.rgba); pal.rgba = r; }
+  if (alpha) {
+    transparentIndex = pal.count;
+    const r = new Uint8Array((pal.count + 1) * 4);
+    r.set(pal.rgba.subarray(0, pal.count * 4));
+    pal.rgba = r;
+    pal.count += 1;
+    pal.transparentIndex = transparentIndex; // excluded from the Mapper (and its exact-colour map)
+  }
   const idx = mapImage(img.data, img.width, img.height, pal, false, dither);
   if (alpha) for (let p = 0, i = 3; p < idx.length; p++, i += 4) if (img.data[i] < 128) idx[p] = transparentIndex;
   const w = new GifWriter(img.width, img.height, pal.rgba, pal.count, false);
@@ -142,11 +149,20 @@ function fitBox(w: number, h: number, maxW: number, maxH: number): [number, numb
 }
 
 export async function compressImage(
-  bitmap: ImageBitmap, file: Blob, srcFormat: string | null, p: ImageParams, report: Report, signal: { canceled: boolean },
+  bitmap: ImageBitmap, file: Blob, srcFormat: string | null, params: ImageParams, report: Report, signal: { canceled: boolean },
 ): Promise<{ blob: Blob; info: ResultInfo }> {
   const notes: ResultInfo['notes'] = [];
+  let p = params;
   const fmt = p.format;
-  const [baseW, baseH] = fitBox(bitmap.width, bitmap.height, p.maxWidth, p.maxHeight);
+  p = { ...p, colors: p.colors ? Math.min(256, Math.max(2, Math.round(p.colors))) : 0, quality: Math.min(100, Math.max(0, Math.round(p.quality || 0))), minQuality: Math.min(100, Math.max(1, Math.round(p.minQuality || 1))) };
+  let [baseW, baseH] = fitBox(bitmap.width, bitmap.height, p.maxWidth, p.maxHeight);
+  // Codec limits: WebP ≤ 16383 px per side; keep the working raster within a safe pixel budget for WebAssembly memory.
+  {
+    const maxPx = fmt === 'png' || fmt === 'gif' ? 100e6 : fmt === 'avif' ? 35e6 : 60e6;
+    let s = Math.min(1, Math.sqrt(maxPx / (baseW * baseH)));
+    if (fmt === 'webp') s = Math.min(s, 16383 / baseW, 16383 / baseH);
+    if (s < 1) { baseW = Math.max(1, Math.floor(baseW * s)); baseH = Math.max(1, Math.floor(baseH * s)); }
+  }
   const resizedByUser = baseW !== bitmap.width || baseH !== bitmap.height;
   let attempts = 0;
 
@@ -226,7 +242,7 @@ export async function compressImage(
     if (loEnc) {
       notes.push(['note.resized', { w: loEnc.width, h: loEnc.height }]);
     }
-    return loEnc ? { ...loEnc, quality: q } : null;
+    return loEnc ? { ...loEnc, quality: lossy ? q : undefined } : null;
   };
 
   let result: Encoded | null = null;
@@ -303,6 +319,7 @@ export async function compressImage(
     throw err;
   }
   report(1, 'done', attempts);
+  if (result.width < bitmap.width && !notes.some((n) => n[0] === 'note.resized')) notes.push(['note.resized', { w: result.width, h: result.height }]);
   if (result.quality && !notes.some((n) => n[0] === 'note.lossless')) notes.push(['note.quality', { q: result.quality }]);
   return {
     blob: new Blob([result.bytes as Uint8Array<ArrayBuffer>], { type: MIME[fmt] }),

@@ -185,7 +185,8 @@ function defaultGifParams(job: Job): GifParams {
   const p = currentPreset();
   const animated = job.info?.kind === 'animated';
   return {
-    maxBytes: p.gif, width: 0, maxWidth: p.recommended?.width ?? 1280, fps: animated ? 25 : 15, start: 0, end: 0, speed: 1,
+    // animated sources keep their own frame timing (up to 50 fps); videos default to 15 fps
+    maxBytes: p.gif, width: 0, maxWidth: p.recommended?.width ?? 1280, fps: animated ? 50 : 15, start: 0, end: 0, speed: 1,
     colors: 256, dither: 'floyd', loop: true, threshold: 3, autoFps: true,
   };
 }
@@ -400,6 +401,12 @@ function buildParams(job: Job, o: Output, keepTyped = false) {
     }
     if (typeof next.maxBytes === 'number') next.maxBytes = Math.max(1000, Math.round(next.maxBytes));
     o.params = next as unknown as AnyParams;
+    if (o.type === 'image') {
+      const ip = o.params as ImageParams;
+      ip.colors = ip.colors ? Math.min(256, Math.max(2, Math.round(ip.colors))) : 0;
+      ip.quality = Math.min(100, Math.round(ip.quality));
+      ip.minQuality = Math.min(100, Math.max(1, Math.round(ip.minQuality)));
+    }
     if (o.type === 'gif' && o.params) {
       const g = o.params as GifParams;
       g.fps = Math.min(50, Math.max(1, g.fps || 1));

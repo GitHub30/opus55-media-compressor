@@ -89,27 +89,32 @@ export async function ffmpegFrames(
   onFrame: (data: ArrayBuffer | null) => Promise<boolean>,
 ): Promise<void> {
   const ff = await getFFmpeg();
-  const start = timestamps[0] ?? 0;
   const step = timestamps.length > 1 ? timestamps[1] - timestamps[0] : speed / 10;
-  const dur = step * timestamps.length;
   const rate = 1 / step;
+  const fsz = w * h * 4;
+  // Decode in bounded chunks (≈128 MB of raw frames each) instead of the whole clip at once.
+  const perChunk = Math.max(1, Math.floor(128e6 / fsz));
+  void info;
   await withInput(ff, file, async (path) => {
-    const out = `/frames_${w}x${h}.raw`;
-    await ff.exec([
-      '-hide_banner', '-ss', start.toFixed(3), '-i', path, '-t', dur.toFixed(3), '-an', '-sn',
-      '-vf', `fps=${rate.toFixed(5)},scale=${w}:${h}:flags=lanczos`, '-pix_fmt', 'rgba', '-f', 'rawvideo', out,
-    ]);
-    const data = (await ff.readFile(out)) as Uint8Array;
-    await ff.deleteFile(out).catch(() => undefined);
-    const fsz = w * h * 4;
-    const n = Math.floor(data.length / fsz);
-    for (let i = 0; i < timestamps.length; i++) {
-      const k = Math.min(i, n - 1);
-      const frame = k >= 0 ? data.slice(k * fsz, (k + 1) * fsz).buffer : null;
-      if (!(await onFrame(frame))) break;
+    let last: ArrayBuffer | null = null;
+    for (let c = 0; c < timestamps.length; c += perChunk) {
+      const n = Math.min(perChunk, timestamps.length - c);
+      const out = `/frames_${w}x${h}_${c}.raw`;
+      await ff.exec([
+        '-hide_banner', '-ss', timestamps[c].toFixed(3), '-i', path, '-t', (step * n).toFixed(3), '-an', '-sn',
+        '-vf', `fps=${rate.toFixed(5)},scale=${w}:${h}:flags=lanczos`, '-frames:v', String(n), '-pix_fmt', 'rgba', '-f', 'rawvideo', out,
+      ]);
+      let data: Uint8Array | null = null;
+      try { data = (await ff.readFile(out)) as Uint8Array; } catch { data = null; }
+      await ff.deleteFile(out).catch(() => undefined);
+      const got = data ? Math.floor(data.length / fsz) : 0;
+      for (let i = 0; i < n; i++) {
+        const frame: ArrayBuffer | null = i < got ? data!.slice(i * fsz, (i + 1) * fsz).buffer : last ? last.slice(0) : null;
+        if (i < got) last = frame;
+        if (!(await onFrame(frame))) return;
+      }
     }
   });
-  void info;
 }
 
 export async function ffmpegVideo(
@@ -120,7 +125,8 @@ export async function ffmpegVideo(
   const fmt = parseFormat(p.format);
   const notes: ResultInfo['notes'] = [];
   const full = info.duration || 1;
-  const start = Math.min(Math.max(0, p.start || 0), Math.max(0, full - 0.05));
+  if ((p.start || 0) >= full || (p.end > 0 && p.end <= (p.start || 0))) throw Object.assign(new Error('bad-range'), { code: 'bad-range' });
+  const start = Math.max(0, p.start || 0);
   const end = p.end > 0 ? Math.min(p.end, full) : full;
   const dur = Math.max(0.05, end - start);
   const max = p.maxBytes;

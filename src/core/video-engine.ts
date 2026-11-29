@@ -53,7 +53,8 @@ export async function probeWithMediabunny(file: Blob): Promise<MediaInfo | null>
     const vt = await input.getPrimaryVideoTrack();
     if (!vt) return null;
     const at = await input.getPrimaryAudioTrack();
-    const duration = await input.computeDuration();
+    const first = Math.max(0, await input.getFirstTimestamp().catch(() => 0));
+    const duration = (await input.computeDuration()) - first;
     let fps = 30;
     try {
       const stats = await vt.computePacketStats(240);
@@ -104,12 +105,15 @@ export async function convertVideo(
     if (!vt) throw new EngineError('no-video');
     if (!(await vt.canDecode())) throw new EngineError('unsupported-decode', String(vt.codec));
     const at: InputAudioTrack | null = p.audio ? await input.getPrimaryAudioTrack() : null;
-    const fullDur = await input.computeDuration();
-    const start = Math.min(Math.max(0, p.start || 0), Math.max(0, fullDur - 0.05));
+    // Work on a 0-based timeline even when the source's first timestamp is not 0.
+    const first = Math.max(0, await input.getFirstTimestamp().catch(() => 0));
+    const fullDur = (await input.computeDuration()) - first;
+    if ((p.start || 0) >= fullDur || (p.end > 0 && p.end <= (p.start || 0))) throw new EngineError('bad-range');
+    const start = Math.max(0, p.start || 0);
     const end = p.end > 0 ? Math.min(p.end, fullDur) : fullDur;
     const dur = Math.max(0.05, end - start);
     const trimmed = start > 0.001 || end < fullDur - 0.01;
-    const trim = trimmed ? { start, end } : undefined;
+    const trim = trimmed ? { start: first + start, end: first + end } : undefined;
     const srcW = vt.displayWidth, srcH = vt.displayHeight;
     let srcFps = 30;
     try {
@@ -151,7 +155,8 @@ export async function convertVideo(
         signal.onCancel = undefined;
       }
       const buf = (output.target as BufferTarget).buffer;
-      if (!buf) throw new EngineError('unsupported-encode', 'empty');
+      // a container with no media (e.g. a trim window without packets) is not a result
+      if (!buf || buf.byteLength < 2048) throw new EngineError('no-frames', 'empty output');
       return new Uint8Array(buf);
     };
 
@@ -192,6 +197,17 @@ export async function convertVideo(
     const overhead = 24_000 + dur * 1500;
     const budget = (bytes: number) => ((bytes - overhead) * 8) / dur - audioBps;
     let videoBps = budget(max * 0.975);
+    if (videoBps < 60_000 && at && !copyAudio && p.audioBitrate === 0 && audioBps > 32e3) {
+      audioBps = 32e3;
+      videoBps = budget(max * 0.975);
+    }
+    let dropAudio = false;
+    if (videoBps < 30_000 && at) {
+      dropAudio = true;
+      audioBps = 0;
+      videoBps = budget(max * 0.975);
+      notes.push(['note.audioRemovedForSize']);
+    }
     if (videoBps < 30_000) throw new EngineError('cannot-fit', 'bitrate');
 
     let fps = Math.min(p.fps > 0 ? p.fps : srcFps, srcFps, 60);
@@ -211,20 +227,20 @@ export async function convertVideo(
     if (capped) videoBps = Math.max(cap, 100_000);
 
     let best: Uint8Array | null = null;
-    let bestBps = 0;
-    for (let i = 0; i < 4; i++) {
+    let bestBps = 0, bestW = w, bestH = h, bestFps = fps;
+    for (let i = 0; i < 6; i++) {
       const video = {
         codec: fmt.codec, width: w, height: h, fit: 'fill' as const, forceTranscode: true,
         ...(fps < srcFps - 0.5 ? { frameRate: fps } : {}),
         quality: new Quality({ bitrate: Math.round(videoBps), bitrateMode: 'variable' }),
       };
-      const audio = at
+      const audio = at && !dropAudio
         ? copyAudio ? {} : { codec: fmt.audio, quality: new Quality({ bitrate: Math.round(audioBps) }) }
         : { discard: true };
       const out = await run(video, audio);
       const size = out.length;
       if (size <= max) {
-        if (!best || size > best.length) { best = out; bestBps = videoBps; }
+        if (!best || size > best.length) { best = out; bestBps = videoBps; bestW = w; bestH = h; bestFps = fps; }
         if (capped || size >= max * 0.9 || i >= 2) break;
         // undershoot: spend the headroom (bounded)
         const grow = (max * 0.975 - overhead) / Math.max(1, size - overhead);
@@ -234,12 +250,22 @@ export async function convertVideo(
       } else {
         // overshoot: scale bitrate down proportionally with a safety margin
         const ratio = (max * 0.96 - overhead) / Math.max(1, size - overhead);
-        videoBps = videoBps * Math.min(0.97, ratio);
+        let nextBps = videoBps * Math.min(0.97, ratio);
+        // The encoder cannot go that low at this size: shrink the picture (and frame rate) instead.
+        const minBpp = (BPP[fmt.codec] ?? BPP.avc).min;
+        if (!best && p.shortSide === 0 && (nextBps < 30_000 || nextBps / (w * h * fps) < minBpp * 0.5) && Math.min(w, h) > 96) {
+          const s = Math.sqrt(Math.max(0.3, Math.min(0.8, ratio)));
+          w = Math.max(64, even(w * s)); h = Math.max(64, even(h * s));
+          if (p.fps === 0 && fps > 15) { fps = 15; if (!notes.some((n) => n[0] === 'note.fpsReduced')) notes.push(['note.fpsReduced', { fps }]); }
+          nextBps = Math.max(nextBps, 30_000);
+        }
+        videoBps = nextBps;
         if (videoBps < 30_000) break;
         if (best) break;
       }
     }
     if (!best) throw new EngineError('cannot-fit', 'video');
+    w = bestW; h = bestH; fps = bestFps;
     if (w < srcW) notes.push(['note.resized', { w, h }]);
     report(1, 'done', attempts);
     return {

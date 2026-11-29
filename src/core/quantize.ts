@@ -69,28 +69,47 @@ export function buildPalette(samples: Pixels, maxColors: number, alpha: boolean,
   const exact = exactPalette(samples, maxColors - reserve, alpha);
   if (exact) return exact;
 
-  const bits = alpha ? 19 : 15;
-  const size = 1 << bits;
-  const cnt = new Float64Array(size);
-  const sr = new Float64Array(size), sg = new Float64Array(size), sb = new Float64Array(size), sa = new Float64Array(size);
   let hasTransparent = false;
-  for (let i = 0; i < samples.length; i += 4) {
-    const r = samples[i], g = samples[i + 1], b = samples[i + 2];
-    let a = alpha ? samples[i + 3] : 255;
-    if (a === 0) { hasTransparent = true; continue; }
-    const key = alpha
-      ? ((r >> 3) << 14) | ((g >> 3) << 9) | ((b >> 3) << 4) | (a >> 4)
-      : ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
-    cnt[key]++; sr[key] += r; sg[key] += g; sb[key] += b; sa[key] += a;
-  }
-  // compact
   let n = 0;
-  for (let k = 0; k < size; k++) if (cnt[k] > 0) n++;
-  const w = new Float64Array(n), cr = new Float32Array(n), cg = new Float32Array(n), cb = new Float32Array(n), ca = new Float32Array(n);
-  let j = 0;
-  for (let k = 0; k < size; k++) {
-    const c = cnt[k];
-    if (c > 0) { w[j] = c; cr[j] = sr[k] / c; cg[j] = sg[k] / c; cb[j] = sb[k] / c; ca[j] = sa[k] / c; j++; }
+  let w: Float64Array, cr: Float32Array, cg: Float32Array, cb: Float32Array, ca: Float32Array;
+  // 1) exact colours as bins when there are few enough (keeps smooth gradients from collapsing)
+  const exactBins = new Map<number, number>();
+  const view = new Uint32Array(samples.buffer, samples.byteOffset, samples.byteLength >> 2);
+  for (let i = 0; i < view.length && exactBins.size <= 65536; i++) {
+    let v = view[i];
+    if (alpha) { if ((v >>> 24) === 0) { hasTransparent = true; continue; } } else v = (v | 0xff000000) >>> 0;
+    exactBins.set(v, (exactBins.get(v) ?? 0) + 1);
+  }
+  if (exactBins.size <= 65536) {
+    n = exactBins.size;
+    w = new Float64Array(n); cr = new Float32Array(n); cg = new Float32Array(n); cb = new Float32Array(n); ca = new Float32Array(n);
+    let j = 0;
+    for (const [v, c] of exactBins) {
+      w[j] = c; cr[j] = v & 255; cg[j] = (v >>> 8) & 255; cb[j] = (v >>> 16) & 255; ca[j] = alpha ? v >>> 24 : 255; j++;
+    }
+  } else {
+    // 2) coarse histogram: 6 bits/channel when opaque, 5-5-5-4 with alpha
+    hasTransparent = false;
+    const bits = alpha ? 19 : 18;
+    const size = 1 << bits;
+    const cnt = new Float64Array(size);
+    const sr = new Float64Array(size), sg = new Float64Array(size), sb = new Float64Array(size), sa = new Float64Array(size);
+    for (let i = 0; i < samples.length; i += 4) {
+      const r = samples[i], g = samples[i + 1], b = samples[i + 2];
+      const a = alpha ? samples[i + 3] : 255;
+      if (a === 0) { hasTransparent = true; continue; }
+      const key = alpha
+        ? ((r >> 3) << 14) | ((g >> 3) << 9) | ((b >> 3) << 4) | (a >> 4)
+        : ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
+      cnt[key]++; sr[key] += r; sg[key] += g; sb[key] += b; sa[key] += a;
+    }
+    for (let k = 0; k < size; k++) if (cnt[k] > 0) n++;
+    w = new Float64Array(n); cr = new Float32Array(n); cg = new Float32Array(n); cb = new Float32Array(n); ca = new Float32Array(n);
+    let j = 0;
+    for (let k = 0; k < size; k++) {
+      const c = cnt[k];
+      if (c > 0) { w[j] = c; cr[j] = sr[k] / c; cg[j] = sg[k] / c; cb[j] = sb[k] / c; ca[j] = sa[k] / c; j++; }
+    }
   }
   const target = Math.max(1, maxColors - reserve - (hasTransparent ? 1 : 0));
   const chans = [cr, cg, cb, ca];
@@ -138,7 +157,7 @@ export function buildPalette(samples: Pixels, maxColors: number, alpha: boolean,
   const k = boxes.length;
   const pr = new Float32Array(k), pg = new Float32Array(k), pb = new Float32Array(k), pa = new Float32Array(k);
   boxes.forEach((b, q) => { pr[q] = b.mean[0]; pg[q] = b.mean[1]; pb[q] = b.mean[2]; pa[q] = alpha ? b.mean[3] : 255; });
-  const iters = n * k > 4e7 ? 1 : 3;
+  const iters = n * k > 6e7 ? 1 : n * k > 2e7 ? 2 : 3;
   for (let it = 0; it < iters; it++) {
     const ar = new Float64Array(k), ag = new Float64Array(k), ab = new Float64Array(k), aa = new Float64Array(k), aw = new Float64Array(k);
     for (let i = 0; i < n; i++) {
@@ -168,6 +187,8 @@ export function buildPalette(samples: Pixels, maxColors: number, alpha: boolean,
 /** Nearest-palette-colour lookup with a coarse cache. */
 export class Mapper {
   private cache: Int16Array;
+  /** alpha images: fully opaque pixels use a finer table than translucent ones */
+  private opaqueCache: Int16Array | null = null;
   private exactMap: Map<number, number> | null = null;
   private readonly alpha: boolean;
   private readonly pal: Palette;
@@ -178,7 +199,9 @@ export class Mapper {
     this.pal = pal;
     this.alpha = alpha;
     this.n = pal.count;
-    this.cache = new Int16Array(alpha ? 1 << 19 : 1 << 18).fill(-1);
+    // 7 bits/channel when opaque, 6-6-6-4 with alpha: fine enough that smooth gradients keep every palette level
+    this.cache = new Int16Array(alpha ? 1 << 22 : 1 << 21).fill(-1);
+    if (alpha) this.opaqueCache = new Int16Array(1 << 21).fill(-1);
     if (pal.exact) {
       this.exactMap = new Map();
       for (let i = 0; i < pal.count; i++) {
@@ -210,12 +233,18 @@ export class Mapper {
       if (hit !== undefined) return hit;
     }
     let key: number, cr: number, cg: number, cb: number, ca = 255;
+    if (this.opaqueCache && a === 255) {
+      key = ((r >> 1) << 14) | ((g >> 1) << 7) | (b >> 1);
+      let v = this.opaqueCache[key];
+      if (v < 0) { v = this.search(r & ~1, g & ~1, b & ~1, 255); this.opaqueCache[key] = v; }
+      return v;
+    }
     if (this.alpha) {
-      key = ((r >> 3) << 14) | ((g >> 3) << 9) | ((b >> 3) << 4) | (a >> 4);
-      cr = (r & ~7) | 4; cg = (g & ~7) | 4; cb = (b & ~7) | 4; ca = (a & ~15) | 8;
+      key = ((r >> 2) << 16) | ((g >> 2) << 10) | ((b >> 2) << 4) | (a >> 4);
+      cr = (r & ~3) | 2; cg = (g & ~3) | 2; cb = (b & ~3) | 2; ca = (a & ~15) | 8;
     } else {
-      key = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
-      cr = (r & ~3) | 2; cg = (g & ~3) | 2; cb = (b & ~3) | 2;
+      key = ((r >> 1) << 14) | ((g >> 1) << 7) | (b >> 1);
+      cr = r & ~1; cg = g & ~1; cb = b & ~1;
     }
     let v = this.cache[key];
     if (v < 0) { v = this.search(cr, cg, cb, ca); this.cache[key] = v; }

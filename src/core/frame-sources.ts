@@ -18,7 +18,9 @@ export async function mediabunnySource(file: Blob): Promise<FrameSource> {
   if (!track) { input.dispose(); throw new EngineError('no-video'); }
   if (!(await track.canDecode())) { input.dispose(); throw new EngineError('unsupported-decode'); }
   const t = track;
-  const duration = await input.computeDuration();
+  // Timestamps may not start at 0 (e.g. MPEG-TS, edited MP4): work in a 0-based timeline.
+  const first = Math.max(0, await input.getFirstTimestamp().catch(() => 0));
+  const duration = (await input.computeDuration()) - first;
   let fps = 30;
   try { const s = await t.computePacketStats(240); if (isFinite(s.averagePacketRate)) fps = s.averagePacketRate; } catch { /* */ }
   return {
@@ -29,7 +31,7 @@ export async function mediabunnySource(file: Blob): Promise<FrameSource> {
     async *frames(w, h, timestamps) {
       const sink = new CanvasSink(t, { width: w, height: h, fit: 'fill', poolSize: 2 });
       try {
-        for await (const wc of sink.canvasesAtTimestamps(timestamps)) {
+        for await (const wc of sink.canvasesAtTimestamps(timestamps.map((x) => x + first))) {
           yield wc ? readCanvas(wc.canvas, w, h) : null;
         }
       } catch (e) {
@@ -64,7 +66,7 @@ export async function imageDecoderSource(file: Blob): Promise<FrameSource> {
   }
   const duration = Math.max(t, 0.01);
   return {
-    width: w, height: h, duration, fps: count / duration,
+    width: w, height: h, duration, fps: count / duration, frameTimes: starts,
     async *frames(ow, oh, timestamps) {
       const canvas = new OffscreenCanvas(ow, oh);
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!;

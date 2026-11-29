@@ -18,6 +18,8 @@ export interface FrameSource {
   readonly duration: number;
   /** native frame rate if known */
   readonly fps: number;
+  /** native frame start times (seconds from 0) for animated images; enables exact original timing */
+  readonly frameTimes?: number[];
   frames(width: number, height: number, timestamps: number[]): AsyncGenerator<Frame | null>;
   dispose(): void;
 }
@@ -25,6 +27,11 @@ export interface FrameSource {
 export class CannotFit extends Error {
   code = 'cannot-fit';
   constructor(public detail: string) { super('cannot-fit'); }
+}
+
+export class BadRange extends Error {
+  code = 'bad-range';
+  constructor() { super('bad-range'); }
 }
 
 const FPS_LADDER = [50, 30, 25, 24, 20, 15, 12, 10, 8, 6, 5];
@@ -51,7 +58,10 @@ class FrameEncoder {
   private readonly thr2: number;
   private readonly amp: number;
 
-  constructor(private w: number, private h: number, private pal: Palette, private p: GifParams) {
+  private prevIdx: Uint8Array | null = null;
+
+  /** @param alphaMode source has transparency: full frames, transparent pixels, restore-to-background disposal */
+  constructor(private w: number, private h: number, private pal: Palette, private p: GifParams, private alphaMode = false) {
     const n = w * h;
     this.disp = new Uint8Array(n * 3);
     this.ref = new Uint8Array(n * 3);
@@ -68,7 +78,10 @@ class FrameEncoder {
 
   /** delay in centiseconds */
   add(data: Uint8ClampedArray, delay: number) {
+    if (this.alphaMode) { this.addAlpha(data, delay); return; }
     const { w, h, disp, ref, idx, T, mapper, pal } = this;
+    // error diffusion must not leak from the previous frame
+    this.errCur.fill(0); this.errNxt.fill(0);
     const P = pal.rgba;
     let minX = w, minY = h, maxX = -1, maxY = -1;
     const dither = this.p.dither;
@@ -136,6 +149,28 @@ class FrameEncoder {
     this.pending = { indices: sub, x: minX, y: minY, width: bw, height: bh, delay, transparentIndex: T, disposal: 1 };
   }
 
+  private addAlpha(data: Uint8ClampedArray, delay: number) {
+    const { w, h, T, mapper } = this;
+    const idx = new Uint8Array(w * h);
+    const dither = this.p.dither;
+    for (let y = 0, p = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, p++) {
+        const i = p * 4;
+        if (data[i + 3] < 128) { idx[p] = T; continue; }
+        if (dither === 'bayer') {
+          const o = BAYER8[((y & 7) << 3) | (x & 7)] * this.amp;
+          const c = (v: number) => { const r = v + o; return r < 0 ? 0 : r > 255 ? 255 : r | 0; };
+          idx[p] = mapper.nearest(c(data[i]), c(data[i + 1]), c(data[i + 2]));
+        } else idx[p] = mapper.nearest(data[i], data[i + 1], data[i + 2]);
+      }
+    }
+    const prev = this.prevIdx;
+    if (prev && this.pending && prev.length === idx.length && prev.every((v, k) => v === idx[k])) { this.pending.delay += delay; return; }
+    this.prevIdx = idx;
+    this.flushPending();
+    this.pending = { indices: idx, x: 0, y: 0, width: w, height: h, delay, transparentIndex: T, disposal: 2 };
+  }
+
   private flushPending() {
     if (this.pending) { this.writer.addFrame(this.pending); this.pending = null; }
   }
@@ -162,13 +197,23 @@ function delaysFor(n: number, fps: number): number[] {
   return out;
 }
 
+/** Original frame timing of an animated source (null when it cannot be represented faithfully). */
+function nativeTimeline(times: number[], start: number, end: number, speed: number): { ts: number[]; delays: number[] } | null {
+  const ts = times.filter((t) => t >= start - 1e-6 && t < end - 1e-6);
+  if (!ts.length) return null;
+  const outCs = (t: number) => Math.round(((t - start) / speed) * 100);
+  const delays = ts.map((t, i) => outCs(i + 1 < ts.length ? ts[i + 1] : end) - outCs(t));
+  if (delays.some((d) => d < 2)) return null; // browsers slow down delays below 20 ms
+  return { ts, delays };
+}
+
 export async function makeGif(
   src: FrameSource, p: GifParams, report: Report, signal: { canceled: boolean },
 ): Promise<{ blob: Blob; info: ResultInfo }> {
   const dur = src.duration;
-  const start = Math.min(Math.max(0, p.start || 0), Math.max(0, dur - 0.01));
+  if ((p.start || 0) >= dur || (p.end > 0 && p.end <= (p.start || 0))) throw new BadRange();
+  const start = Math.max(0, p.start || 0);
   const end = p.end > 0 ? Math.min(p.end, dur) : dur;
-  if (!(end > start)) throw new CannotFit('range');
   const aspect = src.height / src.width;
   const speed = p.speed > 0 ? p.speed : 1;
   const srcW = src.width;
@@ -187,10 +232,12 @@ export async function makeGif(
   const check = () => { if (signal.canceled) throw new Error('canceled'); };
   let progressBase = 0;
 
+  let delays: number[] = [];
+  let alphaMode = false;
+  let native = false;
   const encode = async (w: number, ts: number[], probeFrames: Frame[] | null, abortAt: number): Promise<EncodeOutcome> => {
     const [W, H] = dimsFor(w);
-    const delays = delaysFor(ts.length, fps);
-    const enc = new FrameEncoder(W, H, palette!, p);
+    const enc = new FrameEncoder(W, H, palette!, p, alphaMode);
     attempts++;
     let lastData: Uint8ClampedArray | null = null;
     const iter = probeFrames ? null : src.frames(W, H, ts);
@@ -216,29 +263,42 @@ export async function makeGif(
 
   let nextFpsCap = Infinity;
   for (const f of ladder) {
-    if (f > nextFpsCap) continue;
+    if (f > nextFpsCap && f !== ladder[ladder.length - 1]) continue;
     fps = f;
-    const ts = timestampsFor(start, end, fps, speed);
+    let ts: number[];
+    const nt = src.frameTimes && src.fps <= fps + 0.5 ? nativeTimeline(src.frameTimes, start, end, speed) : null;
+    native = !!nt;
+    if (nt) { ts = nt.ts; delays = nt.delays; }
+    else { ts = timestampsFor(start, end, fps, speed); delays = delaysFor(ts.length, fps); }
     // ---- probe pass (palette + size model) ----
     const probeBudget = 96e6;
     let probeW = Math.min(maxW, 320);
     const perFrame = (w: number) => dimsFor(w)[0] * dimsFor(w)[1] * 4;
     while (probeW > 64 && perFrame(probeW) * ts.length > probeBudget) probeW = Math.round(probeW * 0.8);
     const [PW, PH] = dimsFor(probeW);
+    // very long clips: don't keep the probe frames, decode them twice instead
+    const storeProbe = perFrame(probeW) * ts.length <= probeBudget;
     const probeFrames: Frame[] = [];
     const samples: number[] = [];
     const perFrameSamples = Math.max(256, Math.floor(400000 / ts.length));
     report(progressBase, 'probe', attempts, `${PW}×${PH}`);
-    let k = 0;
+    let k = 0, got = 0;
     for await (const fr of src.frames(PW, PH, ts)) {
       check();
-      if (fr) { probeFrames.push(fr); samplePixels(fr.data, perFrameSamples, samples); }
-      else probeFrames.push(probeFrames[probeFrames.length - 1]);
+      if (fr) {
+        got++;
+        if (storeProbe) probeFrames.push(fr);
+        samplePixels(fr.data, perFrameSamples, samples);
+      } else if (storeProbe) probeFrames.push(probeFrames[probeFrames.length - 1]);
       if (++k % 8 === 0) report(Math.min(0.2, (k / ts.length) * 0.2), 'probe', attempts, `${k}/${ts.length}`);
     }
-    if (!probeFrames.length || !probeFrames[0]) throw new Error('no-frames');
+    if (!got || (storeProbe && !probeFrames[0])) throw Object.assign(new Error('no-frames'), { code: 'no-frames' });
     if (!palette) {
-      const pal = buildPalette(samplesToPixels(samples), colors, false, 1);
+      // transparency (animated GIF/WebP/PNG sources): build the palette from opaque pixels only
+      const transparent = samples.filter((v) => v >>> 24 < 128).length;
+      alphaMode = transparent > samples.length * 0.001;
+      const opaque = alphaMode ? samples.filter((v) => v >>> 24 >= 128) : samples;
+      const pal = buildPalette(samplesToPixels(opaque.length ? opaque : samples), colors, false, 1);
       // append transparent slot
       const rgba = new Uint8Array((pal.count + 1) * 4);
       rgba.set(pal.rgba.subarray(0, pal.count * 4));
@@ -251,7 +311,7 @@ export async function makeGif(
       if (r.bytes > max) notes.push(['note.overLimit']);
       return finish(r, maxW);
     }
-    const probe = await encode(probeW, ts, probeFrames, 0);
+    const probe = await encode(probeW, ts, storeProbe ? probeFrames : null, 0);
     probeFrames.length = 0;
     if (fixedWidth) {
       if (probe.bytes > max) notes.push(['note.overLimit']);
@@ -308,6 +368,7 @@ export async function makeGif(
     }
     if (!p.autoFps) break;
     // Estimate the size at the minimum width and jump straight to a frame rate that should fit.
+    // (the last rung, which may shrink down to 64 px, is always tried)
     const smallest = [...meas].sort((a, b) => a.w - b.w)[0];
     const atMin = smallest.bytes * Math.pow(Math.min(minW, smallest.w) / smallest.w, 1.7);
     nextFpsCap = fps * Math.min(0.95, (max / Math.max(1, atMin)) * 1.1);
@@ -318,6 +379,7 @@ export async function makeGif(
     const [W, H] = dimsFor(w);
     if (W < srcW && !fixedWidth) notes.push(['note.resized', { w: W, h: H }]);
     report(1, 'done', attempts);
-    return { blob: out.blob!, info: { width: W, height: H, notes, attempts, fps, colors: palette!.count - 1 } };
+    const shownFps = native ? Math.round((out.frames / Math.max(0.01, (end - start) / speed)) * 10) / 10 : fps;
+    return { blob: out.blob!, info: { width: W, height: H, notes, attempts, fps: shownFps, colors: palette!.count - 1 } };
   }
 }
