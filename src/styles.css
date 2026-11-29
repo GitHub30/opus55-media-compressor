@@ -20,9 +20,13 @@
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 8px 24px rgba(16, 24, 40, 0.06);
   --radius: 16px;
   --radius-sm: 10px;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK SC", "Microsoft YaHei", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
 }
+/* CJK fonts first: avoids per-glyph font fallback, which dominates first layout on CJK pages */
+:root:lang(ja) { --font: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", "IPAPGothic", system-ui, sans-serif; }
+:root:lang(zh) { --font: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Zen Hei", system-ui, sans-serif; }
+:root:lang(ko) { --font: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", "Nanum Gothic", "WenQuanYi Zen Hei", system-ui, sans-serif; }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0b0f1a;
@@ -108,7 +112,7 @@ button, input, select { font: inherit; color: inherit; }
 main { max-width: 1160px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 32px) 32px; }
 .hero { text-align: center; padding: clamp(28px, 6vw, 64px) 0 clamp(18px, 3vw, 28px); }
 .hero h1 { font-size: clamp(1.65rem, 4.4vw, 2.85rem); font-weight: 800; letter-spacing: -0.02em; max-width: 22em; margin: 0 auto 0.4em; text-wrap: balance; }
-.lead { color: var(--muted); font-size: clamp(1rem, 1.8vw, 1.13rem); max-width: 46em; margin: 0 auto 1.1em; text-wrap: pretty; }
+.lead { color: var(--muted); font-size: clamp(1rem, 1.8vw, 1.13rem); max-width: 46em; margin: 0 auto 1.1em; }
 .badges { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 0; margin: 0; }
 .badges li { display: inline-flex; align-items: center; gap: 6px; font-size: 0.875rem; padding: 6px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); }
 .badges .ico { width: 16px; height: 16px; color: var(--accent-text); }
@@ -224,7 +228,7 @@ details.params-box > summary::-webkit-details-marker { display: none; }
 .params .row-actions { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ---------- content ---------- */
-.content { margin-top: clamp(40px, 7vw, 72px); }
+.content { margin-top: clamp(40px, 7vw, 72px); content-visibility: auto; contain-intrinsic-size: auto 640px; }
 .content h2 { font-size: clamp(1.3rem, 2.6vw, 1.7rem); letter-spacing: -0.01em; }
 .steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
 .steps li { counter-increment: s; position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 18px 18px 60px; }
@@ -250,7 +254,7 @@ abbr { text-decoration: none; color: var(--warn); cursor: help; }
 .faq-item[open] summary::after { content: "−"; }
 .faq-item p { color: var(--muted); padding-bottom: 14px; margin: 0; }
 
-.footer { max-width: 1160px; margin: 48px auto 0; padding: 24px clamp(16px, 4vw, 32px) 40px; border-top: 1px solid var(--border); text-align: center; }
+.footer { content-visibility: auto; contain-intrinsic-size: auto 220px; max-width: 1160px; margin: 48px auto 0; padding: 24px clamp(16px, 4vw, 32px) 40px; border-top: 1px solid var(--border); text-align: center; }
 .footer h2 { font-weight: 600; margin: 12px 0 6px; font-size: 0.875rem; }
 .lang-links { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; }
 .lang-links a { display: inline-block; padding: 10px 4px; }

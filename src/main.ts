@@ -845,7 +845,12 @@ function boot() {
   const pref = store.get<Lang | null>('lang', null);
   void ensureDict().then(() => {
     if (pref && pref !== lang && LANGS.some((l) => l.code === pref)) void setLang(pref, false);
-    else { renderLimits(); updateFullscreenButton(); langHint(); }
+    else {
+      renderLimits();
+      updateFullscreenButton();
+      const idle = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
+      if (idle) idle(langHint, { timeout: 4000 }); else setTimeout(langHint, 1500);
+    }
   });
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
     addEventListener('load', () => {
