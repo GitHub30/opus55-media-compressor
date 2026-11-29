@@ -62,7 +62,7 @@ export const PRESETS: Preset[] = [
     source: ['https://help.qiita.com/ja/articles/qiita-image-upload'],
   },
   {
-    id: 'zenn', name: 'Zenn', image: 3 * MB, gif: 3 * MB, video: 0, formats: ['png', 'jpeg', 'gif', 'webp'],
+    id: 'zenn', name: 'Zenn', image: 3 * MB, gif: 3 * MB, video: 0, formats: ['png', 'jpeg', 'gif', 'webp'], note: 'preset.note.zenn',
     source: ['https://zenn.dev/zenn/articles/deploy-github-images'],
   },
   {

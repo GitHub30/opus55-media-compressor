@@ -10,11 +10,9 @@ const loaders: Record<Lang, () => Promise<{ default: Dict }>> = {
   ja: () => import('./i18n/ja'), en: () => import('./i18n/en'), zh: () => import('./i18n/zh'),
   ko: () => import('./i18n/ko'), vi: () => import('./i18n/vi'),
 };
-const pageLang = (): Lang => {
-  const rest = location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) : '';
-  const seg = rest.split('/')[0];
-  return (LANGS.find((l) => l.path === `${seg}/`)?.code) ?? DEFAULT_LANG;
-};
+// The pre-rendered page declares its language; trust it (also correct for 404.html on any path).
+const pageLang = (): Lang => LANGS.find((l) => l.tag === document.documentElement.lang)?.code ?? DEFAULT_LANG;
+const isRootPage = () => location.pathname === BASE || location.pathname === `${BASE}index.html`;
 let lang: Lang = pageLang();
 let dict: Dict | null = null;
 const t = (k: Key, p?: Record<string, string | number>) => format((dict?.[k] as string) ?? k, p);
@@ -72,9 +70,9 @@ async function setLang(l: Lang, persist: boolean) {
   dict = d;
   if (persist) store.set('lang', l);
   const url = `${BASE}${langInfo(l).path}${location.search}${location.hash}`;
-  if (location.pathname !== `${BASE}${langInfo(l).path}`) history.replaceState(null, '', url);
+  if (!document.querySelector('meta[name="robots"][content="noindex"]') && location.pathname !== `${BASE}${langInfo(l).path}`) history.replaceState(null, '', url);
+  document.querySelector('link[rel="manifest"]')?.setAttribute('href', `${BASE}manifest-${l}.webmanifest`);
   applyStatic();
-  document.querySelector('.lang-hint')?.remove();
 }
 
 // ------------------------------------------------------------------ settings
@@ -313,9 +311,22 @@ class Job {
     p.notes = h('ul', { class: 'notes' });
     p.err = h('p', { class: 'err-msg', role: 'alert' });
     p.preview = h('div', {});
-    p.actions = h('div', { class: 'actions' });
     p.params = h('div', { class: 'params', id: `${o.id}-params` });
     p.params.hidden = true;
+    const lbl = () => h('span', { 'data-l': '' });
+    p.download = h('a', { class: 'btn primary sm' }, icon('i-download'), lbl());
+    p.copy = h('button', { class: 'btn sm', type: 'button' }, icon('i-copy'), lbl());
+    p.toggle = h('button', { class: 'btn sm', type: 'button', 'aria-controls': p.params.id, 'aria-expanded': 'false' }, icon('i-sliders'), lbl());
+    p.cancel = h('button', { class: 'btn sm danger', type: 'button' }, icon('i-x'), lbl());
+    p.rerun = h('button', { class: 'btn sm', type: 'button' }, icon('i-refresh'), lbl());
+    p.copy.addEventListener('click', async () => {
+      if (!o.result) return;
+      try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': o.result.blob })]); toast(t('btn.copied')); } catch { /* ignore */ }
+    });
+    p.toggle.addEventListener('click', () => { p.params.hidden = !p.params.hidden; p.toggle.setAttribute('aria-expanded', String(!p.params.hidden)); });
+    p.cancel.addEventListener('click', () => cancelOutput(this, o));
+    p.rerun.addEventListener('click', () => rerun(this, o));
+    p.actions = h('div', { class: 'actions' }, p.download, p.copy, p.toggle, p.cancel, p.rerun);
     o.el.append(h('div', { class: 'out-row' }, p.tag, p.status, p.sizes, p.pills), p.progress, p.notes, p.err, p.preview, p.actions, p.params);
     this.outputs.push(o);
     this.outputsEl.append(o.el);
@@ -402,19 +413,30 @@ function setProgress(o: Output, v: number | null) {
   bar.setAttribute('aria-valuenow', String(Math.round(v * 100)));
 }
 
+function btnLabel(btn: HTMLElement, text: string) {
+  const span = btn.querySelector('span[data-l]');
+  if (span) span.textContent = text;
+}
+
+function announce(msg: string) {
+  const el = $('#announcer');
+  el.textContent = '';
+  // re-set on the next frame so repeated identical messages are announced again
+  requestAnimationFrame(() => { el.textContent = msg; });
+}
+
 function renderOutput(job: Job, o: Output) {
   if (!dict) return;
   const p = o.parts;
   p.tag.textContent = outLabel(o);
   const max = (o.params as { maxBytes: number }).maxBytes;
-  p.progress.hidden = !(o.status === 'running' || o.status === 'queued');
+  const active = o.status === 'running' || o.status === 'queued';
+  p.progress.hidden = !active;
   p.progress.setAttribute('aria-label', `${job.file.name} ${outLabel(o)}`);
   p.err.hidden = !o.error;
   p.err.textContent = o.error ?? '';
-  p.sizes.textContent = '';
-  p.pills.replaceChildren();
-  p.notes.replaceChildren();
   p.status.className = 'status';
+  const done = o.status === 'done' && !!o.result;
   if (o.status === 'queued') { p.status.textContent = t('status.queued'); setProgress(o, 0); }
   else if (o.status === 'running') {
     const pr = o.progress;
@@ -424,64 +446,81 @@ function renderOutput(job: Job, o: Output) {
     setProgress(o, pr && pr.progress > 0 ? pr.progress : null);
   } else if (o.status === 'error') { p.status.textContent = t('status.error'); p.status.classList.add('err'); }
   else if (o.status === 'canceled') { p.status.textContent = t('status.canceled'); }
-  else if (o.status === 'done' && o.result) {
-    const r = o.result;
-    p.status.textContent = t('status.done');
-    p.status.classList.add('ok');
-    p.sizes.innerHTML = `${esc(bytes(job.file.size))} <small>→</small> ${esc(bytes(r.blob.size))}`;
-    const diff = 1 - r.blob.size / job.file.size;
-    const pct = Math.abs(Math.round(diff * 100));
-    p.pills.append(h('span', { class: `pill ${diff >= 0 ? 'ok' : 'warn'}` }, diff >= 0 ? t('result.saved', { p: pct }) : t('result.larger', { p: pct })));
-    const fits = r.blob.size <= max;
-    p.pills.append(h('span', { class: `pill ${fits ? 'ok' : 'bad'}` }, `${fits ? t('result.fits') : t('result.over')} (≤ ${bytes(max)})`));
-    const notes: string[] = [];
-    if (!r.info.notes.some(([k]) => k === 'note.resized')) notes.push(`${r.info.width}×${r.info.height}`);
-    if (r.info.fps && o.type !== 'image') notes.push(`${r.info.fps} fps`);
-    if (r.info.bitrate) notes.push(`${Math.round(r.info.bitrate / 1000)} kbps`);
-    if (r.info.colors && o.type === 'gif') notes.push(t('note.colors', { n: r.info.colors }));
-    for (const [k, prm] of r.info.notes) notes.push(isKey(k) ? t(k as Key, prm) : k);
-    if (r.info.engine) notes.push(r.info.engine);
-    for (const n of notes) p.notes.append(h('li', {}, n));
-  }
-  // preview
-  p.preview.replaceChildren();
-  if (o.status === 'done' && o.result) {
-    const r = o.result;
-    if (r.mime.startsWith('video/')) {
-      const v = h('video', { class: 'preview', controls: '', playsinline: '', preload: 'metadata' }) as HTMLVideoElement;
-      v.src = r.url;
-      v.setAttribute('aria-label', r.name);
-      p.preview.append(v);
-    } else {
-      const img = h('img', { class: 'preview', alt: r.name, loading: 'lazy', decoding: 'async', width: String(r.info.width), height: String(r.info.height) }) as HTMLImageElement;
-      img.src = r.url;
-      p.preview.append(img);
+  else if (done) { p.status.textContent = t('status.done'); p.status.classList.add('ok'); }
+
+  // result summary (rebuilt only when the result or language changes)
+  const key = done ? `${o.result!.url}|${lang}` : '';
+  if (p.sizes.dataset.key !== key) {
+    p.sizes.dataset.key = key;
+    p.sizes.textContent = '';
+    p.pills.replaceChildren();
+    p.notes.replaceChildren();
+    if (done) {
+      const r = o.result!;
+      p.sizes.append(bytes(job.file.size), ' ', h('small', {}, '→'), ' ', bytes(r.blob.size));
+      const diff = 1 - r.blob.size / job.file.size;
+      const pct = Math.abs(Math.round(diff * 100));
+      p.pills.append(h('span', { class: `pill ${diff >= 0 ? 'ok' : 'warn'}` }, diff >= 0 ? t('result.saved', { p: pct }) : t('result.larger', { p: pct })));
+      const fits = r.blob.size <= max;
+      p.pills.append(h('span', { class: `pill ${fits ? 'ok' : 'bad'}` }, `${fits ? t('result.fits') : t('result.over')} (≤ ${bytes(max)})`));
+      const notes: string[] = [];
+      if (!r.info.notes.some(([k]) => k === 'note.resized')) notes.push(`${r.info.width}×${r.info.height}`);
+      if (r.info.fps && o.type !== 'image') notes.push(`${r.info.fps} fps`);
+      if (r.info.bitrate) notes.push(`${Math.round(r.info.bitrate / 1000)} kbps`);
+      if (r.info.colors && o.type === 'gif') notes.push(t('note.colors', { n: r.info.colors }));
+      for (const [k, prm] of r.info.notes) notes.push(isKey(k) ? t(k as Key, prm) : k);
+      if (r.info.engine) notes.push(r.info.engine);
+      for (const n of notes) p.notes.append(h('li', {}, n));
     }
   }
-  // actions
-  p.actions.replaceChildren();
-  if (o.status === 'done' && o.result) {
-    const a = h('a', { class: 'btn primary sm', href: o.result.url, download: o.result.name }, icon('i-download'), `${t('btn.download')} (${o.result.name.split('.').pop()!.toUpperCase()})`);
-    p.actions.append(a);
-    if (o.result.mime === 'image/png' && 'ClipboardItem' in window && navigator.clipboard?.write) {
-      const c = h('button', { class: 'btn sm', type: 'button' }, icon('i-copy'), t('btn.copy'));
-      c.addEventListener('click', async () => {
-        try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': o.result!.blob })]); toast(t('btn.copied')); } catch { /* ignore */ }
-      });
-      p.actions.append(c);
+
+  // preview (created once per result)
+  const purl = done ? o.result!.url : '';
+  if (p.preview.dataset.url !== purl) {
+    p.preview.dataset.url = purl;
+    p.preview.replaceChildren();
+    if (done) {
+      const r = o.result!;
+      if (r.mime.startsWith('video/')) {
+        const v = h('video', { class: 'preview', controls: '', playsinline: '', preload: 'metadata' }) as HTMLVideoElement;
+        v.src = r.url;
+        v.setAttribute('aria-label', r.name);
+        p.preview.append(v);
+      } else {
+        const img = h('img', { class: 'preview', alt: r.name, loading: 'lazy', decoding: 'async', width: String(r.info.width), height: String(r.info.height) }) as HTMLImageElement;
+        img.src = r.url;
+        p.preview.append(img);
+      }
     }
   }
-  const toggle = h('button', { class: 'btn sm', type: 'button', 'aria-expanded': String(!p.params.hidden), 'aria-controls': p.params.id }, icon('i-sliders'), t('btn.settings'));
-  toggle.addEventListener('click', () => { p.params.hidden = !p.params.hidden; toggle.setAttribute('aria-expanded', String(!p.params.hidden)); });
-  p.actions.append(toggle);
-  if (o.status === 'running' || o.status === 'queued') {
-    const c = h('button', { class: 'btn sm danger', type: 'button' }, icon('i-x'), t('btn.cancel'));
-    c.addEventListener('click', () => cancelOutput(job, o));
-    p.actions.append(c);
-  } else {
-    const r = h('button', { class: 'btn sm', type: 'button' }, icon('i-refresh'), t('btn.rerun'));
-    r.addEventListener('click', () => rerun(job, o));
-    p.actions.append(r);
+
+  // persistent action buttons: only labels / visibility change, so keyboard focus survives updates
+  const hadFocus = p.actions.contains(document.activeElement) ? document.activeElement : null;
+  const dl = p.download as HTMLAnchorElement;
+  dl.hidden = !done;
+  if (done) {
+    dl.href = o.result!.url;
+    dl.download = o.result!.name;
+    btnLabel(dl, `${t('btn.download')} (${o.result!.name.split('.').pop()!.toUpperCase()})`);
+  } else dl.removeAttribute('href');
+  p.copy.hidden = !(done && o.result!.mime === 'image/png' && 'ClipboardItem' in window && !!navigator.clipboard?.write);
+  btnLabel(p.copy, t('btn.copy'));
+  btnLabel(p.toggle, t('btn.settings'));
+  p.toggle.setAttribute('aria-expanded', String(!p.params.hidden));
+  btnLabel(p.cancel, t('btn.cancel'));
+  btnLabel(p.rerun, t('btn.rerun'));
+  p.cancel.hidden = !active;
+  p.rerun.hidden = active;
+  p.cancel.setAttribute('aria-label', `${t('btn.cancel')}: ${job.file.name} (${outLabel(o)})`);
+  p.rerun.setAttribute('aria-label', `${t('btn.rerun')}: ${job.file.name} (${outLabel(o)})`);
+  if (hadFocus && (hadFocus as HTMLElement).hidden) (done ? dl : active ? p.cancel : p.rerun).focus();
+
+  // announce final states once
+  if (p.status.dataset.announced !== `${o.status}|${o.token}`) {
+    p.status.dataset.announced = `${o.status}|${o.token}`;
+    const name = `${job.file.name} → ${outLabel(o)}`;
+    if (done) announce(`${name}: ${t('status.done')}, ${bytes(o.result!.blob.size)} (${o.result!.blob.size <= max ? t('result.fits') : t('result.over')})`);
+    else if (o.status === 'error') announce(`${name}: ${t('status.error')}. ${o.error ?? ''}`);
   }
 }
 
@@ -655,11 +694,12 @@ function removeJob(job: Job) {
 }
 
 // ------------------------------------------------------------------ toasts
-function toast(msg: string, action?: { label: string; run: () => void }) {
-  const el = h('div', { class: 'toast' }, h('span', {}, msg));
+function toast(msg: string, action?: { label: string; run: () => void }, langTag?: string) {
+  const el = h('div', { class: 'toast' }, h('span', langTag ? { lang: langTag } : {}, msg));
   if (action) {
     const b = h('button', { type: 'button' }, action.label);
-    b.addEventListener('click', action.run);
+    if (langTag) b.setAttribute('lang', langTag);
+    b.addEventListener('click', () => { action.run(); el.remove(); });
     el.append(b);
   }
   $('#toasts').append(el);
@@ -818,9 +858,7 @@ function langHint() {
   const best = matchLang(navigator.languages ?? [navigator.language]);
   if (!best || best === lang) return;
   void loaders[best]().then((m) => {
-    const a = h('a', { href: `${BASE}${langInfo(best).path}`, hreflang: langInfo(best).tag, lang: langInfo(best).tag }, `${m.default.langHint} →`);
-    a.addEventListener('click', (e) => { e.preventDefault(); void setLang(best, true); });
-    $('.hero').append(h('p', { class: 'lang-hint' }, a));
+    toast(m.default.langHint, { label: `${langInfo(best).native} →`, run: () => void setLang(best, true) }, langInfo(best).tag);
   });
 }
 
@@ -844,7 +882,8 @@ function boot() {
   });
   const pref = store.get<Lang | null>('lang', null);
   void ensureDict().then(() => {
-    if (pref && pref !== lang && LANGS.some((l) => l.code === pref)) void setLang(pref, false);
+    // A saved choice only overrides the x-default root page; explicit language URLs are respected.
+    if (pref && pref !== lang && isRootPage() && LANGS.some((l) => l.code === pref)) void setLang(pref, false);
     else {
       renderLimits();
       updateFullscreenButton();

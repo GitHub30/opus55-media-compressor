@@ -32,7 +32,7 @@ function head(l: LangInfo, d: Dict, o: Opts): string {
     '@graph': [
       {
         '@type': 'WebApplication',
-        '@id': `${o.site}#app`,
+        '@id': `${url}#app`,
         name: 'FitSize',
         alternateName: d['meta.short'],
         url,
@@ -107,6 +107,7 @@ export function renderPage(template: string, code: Lang, o: Opts): string {
   let html = template;
   html = html.replace(/<html lang="[^"]*"/, `<html lang="${l.tag}"`);
   html = html.replace('<!--i18n-head-->', head(l, d, o));
+  html = html.replace('<a class="brand" href="/" data-home>', `<a class="brand" href="${o.base}${l.path}" data-home>`);
   // element text
   html = html.replace(/<([a-z][a-z0-9]*)\b([^>]*\bdata-i18n="([^"]+)"[^>]*)><\/\1>/g, (_m, tag: string, attrs: string, key: string) => `<${tag}${attrs}>${esc(tr(key))}</${tag}>`);
   // attributes
@@ -160,7 +161,7 @@ function manifest(l: LangInfo, d: Dict, o: Opts) {
       { src: `${o.base}og/og-${l.code}.png`, sizes: '1200x630', type: 'image/png', form_factor: 'wide', label: d['meta.ogAlt'] },
     ],
     share_target: {
-      action: `${o.base}share-target`,
+      action: `${o.base}${l.path}share-target`,
       method: 'POST',
       enctype: 'multipart/form-data',
       params: { files: [{ name: 'media', accept: ['image/*', 'video/*', ...Object.values(imageTypes).flat(), ...Object.values(videoTypes).flat()] }] },
@@ -188,10 +189,11 @@ function llms(o: Opts, full: boolean): string {
   const dj = ja;
   const rows = PRESETS.filter((p) => p.id !== 'custom').map((p) =>
     `| ${presetName(p, d)} | ${limitLabel(p.image)} | ${limitLabel(p.gif)} | ${p.video ? limitLabel(p.video) : 'not supported (convert to GIF)'} | ${formatsLabel(p, d)} | ${p.source[0] ?? ''} |`).join('\n');
-  const faq = (dd: Dict) => Array.from({ length: FAQ_COUNT }, (_, i) => `### ${dd[`faq.${i + 1}.q` as keyof Dict]}\n\n${dd[`faq.${i + 1}.a` as keyof Dict]}`).join('\n\n');
-  let s = `# FitSize\n\n> ${d['meta.description']}\n\nFitSize is a free, privacy-first web app that compresses images and videos so they land just under the upload limit of a chosen service (GitHub, GitLab, Bitbucket, Redmine, Qiita, Zenn, note, Hatena Blog, Ameba Blog, livedoor Blog or a custom limit) at the highest possible quality. Everything runs locally in the browser (WebAssembly: MozJPEG, libwebp, libavif, oxipng, ffmpeg.wasm; WebCodecs via Mediabunny). No file is uploaded.\n\n## Pages\n\n${LANGS.map((l) => `- [FitSize (${l.native})](${o.site}${l.path})`).join('\n')}\n\n## What it does\n\n- Video → animated GIF under a size limit (e.g. Qiita 10 MB): palette optimisation, inter-frame diffing, dithering, automatic width/fps search.\n- Video compression to MP4 (H.264/HEVC/AV1) or WebM (VP9/AV1) under a limit (e.g. GitHub 10 MB free / 100 MB paid), lossless remux when possible (MOV → MP4).\n- Image compression/conversion to JPEG, PNG, WebP, AVIF or GIF under a limit (e.g. GitHub social preview < 1 MB), WebP → PNG, HEIC → JPEG.\n- Searches quality, resolution and frame rate to maximise quality within the limit; keeps the original when it already fits.\n- Input by file picker, drag & drop, clipboard paste, PWA share target and file handlers. Installable full-screen PWA that works offline.\n\n## Upload limits by service (checked November 2026)\n\n| Service | Image | GIF | Video | Formats | Source |\n|---|---|---|---|---|---|\n${rows}\n\nUndocumented “MB” values are treated as 10^6 bytes.\n\n## FAQ\n\n${faq(d)}\n`;
-  if (full) s += `\n## よくある質問（日本語）\n\n${faq(dj)}\n`;
-  return s;
+  const faq = (dd: Dict, level: string) => Array.from({ length: FAQ_COUNT }, (_, i) => `${level} ${dd[`faq.${i + 1}.q` as keyof Dict]}\n\n${dd[`faq.${i + 1}.a` as keyof Dict]}`).join('\n\n');
+  const intro = `# FitSize\n\n> ${d['meta.description']}\n\nFitSize is a free, privacy-first web app that compresses images and videos so they land just under the upload limit of a chosen service (GitHub, GitLab, Bitbucket, Redmine, Qiita, Zenn, note, Hatena Blog, Ameba Blog, livedoor Blog or a custom limit) at the highest possible quality. Everything runs locally in the browser (WebAssembly: MozJPEG, libwebp, libavif, oxipng, ffmpeg.wasm; WebCodecs via Mediabunny). No file is uploaded.\n\n- Video → animated GIF under a size limit (e.g. Qiita 10 MB): palette optimisation, inter-frame diffing, dithering, automatic width/fps search.\n- Video → MP4 (H.264/HEVC/AV1) or WebM (VP9/AV1) under a limit (GitHub: 10 MB on free plans, 100 MB on paid plans); lossless remux when possible (MOV → MP4).\n- Images → JPEG, PNG, WebP, AVIF or GIF under a limit (e.g. GitHub social preview < 1 MB); WebP → PNG, HEIC → JPEG.\n- Searches quality, resolution and frame rate to maximise quality within the limit; keeps the original when it already fits.\n- Input by file picker, drag & drop, clipboard paste, PWA share target and file handlers; installable full-screen PWA that works offline.\n`;
+  const links = `\n## Pages\n\n${LANGS.map((l) => `- [FitSize (${l.native})](${o.site}${l.path}): ${DICTS[l.code]['meta.short']}`).join('\n')}\n\n## Docs\n\n- [Agent skill](${o.site}skill.md): how an AI agent can operate the app, with preset values and limits\n- [Full reference](${o.site}llms-full.txt): upload limits by service and FAQ in English and Japanese\n- [Source code](https://github.com/GitHub30/opus55-media-compressor): Vite + TypeScript\n\n## Optional\n\n- [Agentic Resource Discovery manifest](${o.site}ard.json)\n- [Sitemap](${o.site}sitemap.xml)\n`;
+  if (!full) return intro + links;
+  return `${intro}\n## Upload limits by service (checked November 2026)\n\n| Service | Image | GIF | Video | Formats | Source |\n|---|---|---|---|---|---|\n${rows}\n\nUndocumented “MB” values are treated as 10^6 bytes.\n\n## FAQ\n\n${faq(d, '###')}\n\n## よくある質問（日本語）\n\n${faq(dj, '###')}\n${links}`;
 }
 
 function ard(o: Opts) {
@@ -287,7 +289,9 @@ export function htmlI18n(o: Opts): Plugin {
         this.emitFile({ type: 'asset', fileName: `manifest-${l.code}.webmanifest`, source: JSON.stringify(manifest(l, DICTS[l.code], o), null, 2) });
       }
       const notFound = inlineCss(renderPage(template, 'ja', o), bundle, o.base, used)
-        .replace('<meta name="robots" content="index, follow, max-image-preview:large">', '<meta name="robots" content="noindex">');
+        .replace('<meta name="robots" content="index, follow, max-image-preview:large">', '<meta name="robots" content="noindex">')
+        .replace(/<link rel="(canonical|alternate)"[^>]*>\n?/g, '')
+        .replace(/<meta property="og:url"[^>]*>\n?/g, '');
       this.emitFile({ type: 'asset', fileName: '404.html', source: notFound });
       // The CSS file is kept: lazily loaded chunks may still reference it through Vite's preload helper.
       void used;

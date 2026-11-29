@@ -22,7 +22,7 @@ self.addEventListener('fetch', (event) => {
         new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name) } }),
       )));
     } catch { /* ignore */ }
-    return Response.redirect(`${scope}?share-target=1`, 303);
+    return Response.redirect(`${url.origin}${url.pathname.replace(/share-target$/, '')}?share-target=1`, 303);
   })());
 });
 

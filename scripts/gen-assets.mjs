@@ -27,7 +27,7 @@ writeFileSync(join(pub, 'favicon.svg'), logo(48).trim() + '\n');
 const OG = {
   ja: { title: '動画・画像を、上限ギリギリまで高画質に圧縮', sub: '動画→GIF・MOV→MP4・WebP→PNG。ブラウザ内で完結、ファイルは送信されません。', meter: '上限まで' },
   en: { title: 'Compress videos & images right up to the size limit', sub: 'Video → GIF · MOV → MP4 · WebP → PNG. 100% in your browser — nothing is uploaded.', meter: 'of the limit' },
-  zh: { title: '把视频和图片压缩到恰好不超过上限的最高画质', sub: '视频→GIF · MOV→MP4 · WebP→PNG。完全在浏览器内处理，文件不会上传。', meter: '贴近上限' },
+  zh: { title: '把视频和图片压缩到恰好不超过上限，并保持最高画质', sub: '视频→GIF · MOV→MP4 · WebP→PNG。完全在浏览器内处理，文件不会上传。', meter: '贴近上限' },
   ko: { title: '동영상과 이미지를 한도에 딱 맞게 최고 화질로 압축', sub: '동영상→GIF · MOV→MP4 · WebP→PNG. 브라우저에서 처리, 파일은 전송되지 않습니다.', meter: '한도까지' },
   vi: { title: 'Nén video và ảnh sát giới hạn với chất lượng cao nhất', sub: 'Video → GIF · MOV → MP4 · WebP → PNG. Xử lý trong trình duyệt — không tải tệp lên.', meter: 'giới hạn' },
 };
