@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ja" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!--i18n-head-->
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f7fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0f1a" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FitSize">
+<meta name="application-name" content="FitSize">
+<meta name="format-detection" content="telephone=no">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self' blob: data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/src/styles.css">
+<script type="module" src="/src/main.ts"></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="nav.skip"></a>
+<header class="topbar">
+  <a class="brand" href="./" data-home>
+    <svg class="logo" viewBox="0 0 48 48" width="32" height="32" aria-hidden="true"><use href="#i-logo"/></svg>
+    <span class="brand-name">FitSize</span>
+    <span class="brand-tag" data-i18n="app.tagline"></span>
+  </a>
+  <div class="top-actions">
+    <div class="lang">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-globe"/></svg>
+      <label for="lang" class="sr-only" data-i18n="nav.lang"></label>
+      <select id="lang"><!--i18n:langs--></select>
+    </div>
+    <button id="fullscreen" class="icon-btn" type="button" data-i18n-attr="aria-label:nav.fullscreen,title:nav.fullscreen">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-expand"/></svg>
+    </button>
+    <a class="icon-btn" href="https://github.com/GitHub30/opus55-media-compressor" rel="noopener" target="_blank" data-i18n-attr="aria-label:nav.source,title:nav.source">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-github"/></svg>
+    </a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <h1 id="hero-title" data-i18n="hero.title"></h1>
+    <p class="lead" data-i18n="hero.lead"></p>
+    <ul class="badges">
+      <li><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"/></svg><span data-i18n="hero.badge.private"></span></li>
+      <li><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chip"/></svg><span data-i18n="hero.badge.wasm"></span></li>
+      <li><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-spark"/></svg><span data-i18n="hero.badge.free"></span></li>
+    </ul>
+  </section>
+
+  <section class="workspace" aria-labelledby="settings-title">
+    <div class="dropzone" id="dropzone">
+      <input type="file" id="file" multiple accept="image/*,video/*,.mov,.m4v,.mkv,.avi,.wmv,.flv,.3gp,.ts,.mts,.heic,.heif" class="sr-only" tabindex="-1" aria-hidden="true">
+      <svg class="drop-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-upload"/></svg>
+      <p class="drop-title" data-i18n="drop.title"></p>
+      <p class="drop-or" data-i18n="drop.or"></p>
+      <div class="drop-actions">
+        <button id="choose" class="btn primary" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"/></svg><span data-i18n="drop.choose"></span></button>
+        <button id="paste" class="btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-clipboard"/></svg><span data-i18n="drop.pasteBtn"></span></button>
+      </div>
+      <p class="hint" data-i18n="drop.paste"></p>
+      <p class="types" data-i18n="drop.types"></p>
+    </div>
+
+    <div class="panel settings">
+      <h2 id="settings-title" data-i18n="settings.title"></h2>
+      <div class="field">
+        <label for="preset" data-i18n="settings.preset"></label>
+        <select id="preset"><!--i18n:presets--></select>
+      </div>
+      <div class="limits" id="limits"><!--i18n:limits--></div>
+      <p class="preset-note" id="preset-note"><!--i18n:presetnote--></p>
+      <div class="custom-limits" id="custom-limits" hidden>
+        <p class="mini-title" data-i18n="settings.customLimits"></p>
+        <div class="grid3">
+          <label><span data-i18n="settings.image"></span><input id="c-image" type="number" inputmode="decimal" min="0.01" step="0.01" value="10"></label>
+          <label><span data-i18n="settings.gif"></span><input id="c-gif" type="number" inputmode="decimal" min="0.01" step="0.01" value="10"></label>
+          <label><span data-i18n="settings.video"></span><input id="c-video" type="number" inputmode="decimal" min="0.01" step="0.01" value="100"></label>
+        </div>
+      </div>
+      <fieldset class="field">
+        <legend data-i18n="settings.videoOut"></legend>
+        <div class="segmented">
+          <label><input type="radio" name="vout" value="both" checked><span data-i18n="settings.videoOut.both"></span></label>
+          <label><input type="radio" name="vout" value="video"><span data-i18n="settings.videoOut.video"></span></label>
+          <label><input type="radio" name="vout" value="gif"><span data-i18n="settings.videoOut.gif"></span></label>
+        </div>
+      </fieldset>
+      <div class="field">
+        <label for="imgfmt" data-i18n="settings.imageFormat"></label>
+        <select id="imgfmt">
+          <option value="auto" data-i18n="settings.imageFormat.auto"></option>
+          <option value="jpeg">JPEG (MozJPEG)</option>
+          <option value="png">PNG (oxipng)</option>
+          <option value="webp">WebP</option>
+          <option value="avif">AVIF</option>
+          <option value="gif">GIF</option>
+        </select>
+      </div>
+      <p class="apply-note" data-i18n="settings.applyNote"></p>
+    </div>
+  </section>
+
+  <section id="results" class="results" aria-labelledby="results-title" hidden>
+    <div class="results-head">
+      <h2 id="results-title" data-i18n="jobs.title"></h2>
+      <div class="tools">
+        <button id="download-all" class="btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="jobs.downloadAll"></span></button>
+        <button id="rerun-all" class="btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="jobs.rerunAll"></span></button>
+        <button id="clear-all" class="btn ghost" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"/></svg><span data-i18n="jobs.clear"></span></button>
+      </div>
+    </div>
+    <ul id="jobs" class="jobs"></ul>
+  </section>
+
+  <section class="content" id="guide" aria-labelledby="guide-title">
+    <h2 id="guide-title" data-i18n="guide.title"></h2>
+    <ol class="steps">
+      <li data-i18n="guide.1"></li>
+      <li data-i18n="guide.2"></li>
+      <li data-i18n="guide.3"></li>
+      <li data-i18n="guide.4"></li>
+    </ol>
+  </section>
+
+  <section class="content" id="features" aria-labelledby="features-title">
+    <h2 id="features-title" data-i18n="features.title"></h2>
+    <ul class="features">
+      <li><h3 data-i18n="features.1.t"></h3><p data-i18n="features.1.d"></p></li>
+      <li><h3 data-i18n="features.2.t"></h3><p data-i18n="features.2.d"></p></li>
+      <li><h3 data-i18n="features.3.t"></h3><p data-i18n="features.3.d"></p></li>
+      <li><h3 data-i18n="features.4.t"></h3><p data-i18n="features.4.d"></p></li>
+      <li><h3 data-i18n="features.5.t"></h3><p data-i18n="features.5.d"></p></li>
+      <li><h3 data-i18n="features.6.t"></h3><p data-i18n="features.6.d"></p></li>
+    </ul>
+  </section>
+
+  <section class="content" id="services" aria-labelledby="services-title">
+    <h2 id="services-title" data-i18n="services.title"></h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="services-title">
+      <table>
+        <caption data-i18n="services.caption"></caption>
+        <thead><tr>
+          <th scope="col" data-i18n="services.th.service"></th>
+          <th scope="col" data-i18n="services.th.image"></th>
+          <th scope="col" data-i18n="services.th.gif"></th>
+          <th scope="col" data-i18n="services.th.video"></th>
+          <th scope="col" data-i18n="services.th.formats"></th>
+          <th scope="col"><span class="sr-only" data-i18n="services.source"></span></th>
+        </tr></thead>
+        <tbody id="service-rows"><!--i18n:services--></tbody>
+      </table>
+    </div>
+    <p class="small" data-i18n="services.note"></p>
+  </section>
+
+  <section class="content" id="faq" aria-labelledby="faq-title">
+    <h2 id="faq-title" data-i18n="faq.title"></h2>
+    <div class="faq" id="faq-list"><!--i18n:faq--></div>
+  </section>
+</main>
+
+<footer class="footer">
+  <p data-i18n="footer.privacy"></p>
+  <p class="small" data-i18n="footer.license"></p>
+  <nav aria-labelledby="footer-langs"><h2 id="footer-langs" class="small" data-i18n="footer.langs"></h2><ul class="lang-links"><!--i18n:langlinks--></ul></nav>
+  <p class="small">© 2026 FitSize · <a href="https://github.com/GitHub30/opus55-media-compressor" rel="noopener" target="_blank">GitHub</a></p>
+</footer>
+
+<div id="drop-overlay" class="drop-overlay" hidden><p data-i18n="drop.overlay"></p></div>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="0 0 48 48"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#ec4899"/></linearGradient></defs><rect x="2" y="2" width="44" height="44" rx="12" fill="url(#lg)"/><path d="M14 17h20M14 24h14M14 31h8" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M31 27l5 5-5 5" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></g></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></g></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></g></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2l2.2 6.2L20 10l-5.8 1.8L12 18l-2.2-6.2L4 10l5.8-1.8z"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></g></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9z"/></g></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="18" r="2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></g></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+</svg>
+</body>
+</html>
