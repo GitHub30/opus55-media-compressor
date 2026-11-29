@@ -486,7 +486,8 @@ function renderOutput(job: Job, o: Output) {
       p.sizes.append(bytes(job.file.size), ' ', h('small', {}, '→'), ' ', bytes(r.blob.size));
       const diff = 1 - r.blob.size / job.file.size;
       const pct = Math.abs(Math.round(diff * 100));
-      p.pills.append(h('span', { class: `pill ${diff >= 0 ? 'ok' : 'warn'}` }, diff >= 0 ? t('result.saved', { p: pct }) : t('result.larger', { p: pct })));
+      const smaller = diff >= 0 || pct === 0;
+      p.pills.append(h('span', { class: `pill ${smaller ? 'ok' : 'warn'}` }, smaller ? t('result.saved', { p: pct }) : t('result.larger', { p: pct })));
       const fits = r.blob.size <= max;
       p.pills.append(h('span', { class: `pill ${fits ? 'ok' : 'bad'}` }, `${fits ? t('result.fits') : t('result.over')} (≤ ${bytes(max)})`));
       const notes: string[] = [];

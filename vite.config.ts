@@ -33,7 +33,7 @@ export default defineConfig({
       manifest: false,
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,wasm,png,svg,webmanifest,ico}'],
-        globIgnores: ['ffmpeg/**', '**/*.map', 'og/**', '404.html', 'assets/avif_enc*', 'assets/mediabunny-aac-encoder*'],
+        globIgnores: ['ffmpeg/**', '**/*.map', 'og/**', 'article/**', '404.html', 'assets/avif_enc*', 'assets/mediabunny-aac-encoder*'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
       devOptions: { enabled: false },
