@@ -24,7 +24,8 @@ async function getFFmpeg(onLoad?: (p: number) => void): Promise<FFmpeg> {
       ff.on('log', ({ message }) => { logs.push(message); if (logs.length > 400) logs = logs.slice(-200); });
       onLoad?.(0.05);
       const base = new URL(ffmpegBase(), location.href).href;
-      await ff.load({ coreURL: `${base}ffmpeg-core.js`, wasmURL: `${base}ffmpeg-core.wasm` });
+      const v = `?v=${__FFMPEG_CORE_VERSION__}`; // versioned so a cached core never outlives an upgrade
+      await ff.load({ coreURL: `${base}ffmpeg-core.js${v}`, wasmURL: `${base}ffmpeg-core.wasm${v}` });
       onLoad?.(0.1);
       return ff;
     })();
@@ -125,13 +126,15 @@ export async function ffmpegVideo(
   const max = p.maxBytes;
   const outName = `out.${fmt.ext}`;
   let attempts = 0;
-  let curDur = dur;
-  ff.on('progress', ({ time }) => {
+  const curDur = dur;
+  const onProg = ({ time }: { time: number }) => {
     const t = time / 1e6;
     if (t > 0) report(Math.min(0.99, t / curDur), 'video', attempts);
-  });
+  };
+  ff.on('progress', onProg);
 
-  return withInput(ff, file, async (path) => {
+  try {
+  return await withInput(ff, file, async (path) => {
     const exec = async (args: string[]): Promise<Uint8Array | null> => {
       if (canceled()) throw Object.assign(new Error('canceled'), { code: 'canceled' });
       attempts++;
@@ -209,4 +212,7 @@ export async function ffmpegVideo(
       info: { width: w, height: h, notes, attempts, bitrate: Math.round(bestBps), fps, engine: 'ffmpeg.wasm', codec: fmt.container === 'webm' ? 'vp9' : fmt.codec === 'hevc' ? 'hevc' : 'avc' },
     };
   });
+  } finally {
+    ff.off('progress', onProg);
+  }
 }

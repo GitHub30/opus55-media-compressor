@@ -19,7 +19,7 @@ self.addEventListener('fetch', (event) => {
       const cache = await caches.open('share-target');
       await Promise.all(files.map((f, i) => cache.put(
         new Request(`${scope}__shared/${Date.now()}-${i}`),
-        new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name) } }),
+        new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-type': f.type, 'x-name': encodeURIComponent(f.name) } }),
       )));
     } catch { /* ignore */ }
     return Response.redirect(`${url.origin}${url.pathname.replace(/share-target$/, '')}?share-target=1`, 303);

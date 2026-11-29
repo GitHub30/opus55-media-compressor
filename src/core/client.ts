@@ -19,14 +19,30 @@ const nextId = () => `t${++seq}`;
 class WorkerHandle {
   readonly w: Worker;
   private handlers = new Map<string, (m: WorkerResponse) => void>();
+  private dead = false;
   constructor() {
     this.w = new MediaWorker();
     this.w.onmessage = (e: MessageEvent<WorkerResponse>) => this.handlers.get(e.data.id)?.(e.data);
+    // A worker that fails to load (e.g. stale hashed file after an update) or crashes must not stall the queue.
+    this.w.onerror = (e) => { e.preventDefault?.(); this.fail('worker-error', e.message || 'worker failed to load'); };
+    this.w.onmessageerror = () => this.fail('failed', 'message error');
   }
-  on(id: string, fn: (m: WorkerResponse) => void) { this.handlers.set(id, fn); }
+  private fail(code: string, message: string) {
+    for (const [id, fn] of [...this.handlers]) fn({ type: 'error', id, code, message });
+    this.handlers.clear();
+  }
+  on(id: string, fn: (m: WorkerResponse) => void) {
+    if (this.dead) { fn({ type: 'error', id, code: 'canceled', message: 'terminated' }); return; }
+    this.handlers.set(id, fn);
+  }
   off(id: string) { this.handlers.delete(id); }
-  send(m: WorkerRequest | { type: 'cancel' }, transfer: Transferable[] = []) { this.w.postMessage(m, transfer); }
-  terminate() { this.w.terminate(); }
+  send(m: WorkerRequest | { type: 'cancel' }, transfer: Transferable[] = []) { if (!this.dead) this.w.postMessage(m, transfer); }
+  terminate() {
+    if (this.dead) return;
+    this.dead = true;
+    this.w.terminate();
+    this.fail('canceled', 'terminated');
+  }
 }
 
 let probeWorker: WorkerHandle | null = null;
@@ -186,14 +202,13 @@ export function runImage(file: File, srcFormat: string | null, params: ImagePara
       }
     } finally { handle.terminate(); }
   })();
-  return { promise: promise.then(toResult), cancel() { canceled = true; handle.terminate(); rejectLater(promise); } };
+  return { promise: promise.then(toResult), cancel() { canceled = true; handle.terminate(); } };
 }
 
 function toResult(r: TaskResult | WorkerResponse): TaskResult {
   const m = r as Extract<WorkerResponse, { type: 'result' }>;
   return { blob: m.blob, mime: m.mime, ext: m.ext, info: m.info };
 }
-function rejectLater(_p: Promise<unknown>) { /* the terminated worker never answers; UI handles state */ }
 
 export function runGif(file: File, info: MediaInfo, params: GifParams, engine: 'auto' | 'webcodecs' | 'ffmpeg', onProgress: OnProgress): RunHandle {
   let handle: WorkerHandle | null = null;
@@ -205,9 +220,12 @@ export function runGif(file: File, info: MediaInfo, params: GifParams, engine: '
     const h = handle;
     const id = nextId();
     let ext: { pump(m: Extract<WorkerResponse, { type: 'need-frames' }>): void; ack(seq: number): void; close(): void } | null = null;
-    if (source === 'external') ext = await makePump(h, id, file, info, external!, params.speed, () => canceled);
-    cancelExternal = () => ext?.close();
     try {
+      if (source === 'external') {
+        ext = await makePump(h, id, file, info, external!, params.speed, () => canceled);
+        cancelExternal = () => ext?.close();
+        if (canceled) throw new TaskError('canceled', 'canceled');
+      }
       const r = await workerCall(h, { type: 'gif', id, file, source, info, params }, onProgress, [], (m) => ext?.pump(m), (m) => ext?.ack(m.seq));
       const res = toResult(r);
       if (source === 'external') res.info.engine = external === 'ffmpeg' ? 'ffmpeg.wasm' : 'HTMLVideoElement';
@@ -236,8 +254,20 @@ export function runGif(file: File, info: MediaInfo, params: GifParams, engine: '
     if (canceled) throw new TaskError('canceled', 'canceled');
     throw last ?? new TaskError('failed', 'no engine');
   })();
-  return { promise, cancel() { canceled = true; cancelExternal?.(); handle?.terminate(); } };
+  return {
+    promise,
+    cancel() {
+      canceled = true;
+      cancelExternal?.();
+      handle?.terminate();
+      ffmpegModule?.terminateFFmpeg();
+    },
+  };
 }
+
+/** Set once ffmpeg-engine has been loaded, so cancellation can stop it synchronously. */
+let ffmpegModule: typeof import('./ffmpeg-engine') | null = null;
+const loadFfmpeg = async () => (ffmpegModule ??= await import('./ffmpeg-engine'));
 
 async function makePump(h: WorkerHandle, id: string, file: File, info: MediaInfo, kind: ExternalKind, speed: number, isCanceled: () => boolean) {
   let ve: VideoElementFrames | null = null;
@@ -245,7 +275,7 @@ async function makePump(h: WorkerHandle, id: string, file: File, info: MediaInfo
     ve = await VideoElementFrames.open(file);
     if (!ve) throw new TaskError('unsupported-decode', 'video element');
   } else {
-    const { probeFFmpeg } = await import('./ffmpeg-engine');
+    const { probeFFmpeg } = await loadFfmpeg();
     if (!info.duration || !info.fps) {
       const fi = await probeFFmpeg(file);
       if (!fi) throw new TaskError('unsupported-decode', 'ffmpeg');
@@ -260,6 +290,8 @@ async function makePump(h: WorkerHandle, id: string, file: File, info: MediaInfo
     pump(m: Extract<WorkerResponse, { type: 'need-frames' }>) {
       const s = m.seq;
       active = s;
+      // The engine abandoned the previous pass early: release its sender so it can exit.
+      for (const [k, r] of [...acks]) if (k !== s) { acks.delete(k); r(); }
       const send = (data: ArrayBuffer | null, width = m.width) => {
         h.send({ type: 'frame', id, seq: s, width, height: m.height, data }, data ? [data] : []);
       };
@@ -274,7 +306,7 @@ async function makePump(h: WorkerHandle, id: string, file: File, info: MediaInfo
               await ack;
             }
           } else {
-            const { ffmpegFrames } = await import('./ffmpeg-engine');
+            const { ffmpegFrames } = await loadFfmpeg();
             await ffmpegFrames(file, info, m.width, m.height, m.timestamps, speed, async (buf) => {
               if (closed || active !== s || isCanceled()) return false;
               const ack = waitAck(s);
@@ -299,7 +331,7 @@ export function runVideo(file: File, info: MediaInfo, params: VideoParams, onPro
   let usingFfmpeg = false;
   const viaFfmpeg = async (): Promise<TaskResult> => {
     usingFfmpeg = true;
-    const ff = await import('./ffmpeg-engine');
+    const ff = await loadFfmpeg();
     let fi = info;
     if (!fi.duration || !fi.videoCodec) {
       const p = await ff.probeFFmpeg(file);
@@ -330,7 +362,7 @@ export function runVideo(file: File, info: MediaInfo, params: VideoParams, onPro
     cancel() {
       canceled = true;
       handle?.terminate();
-      if (usingFfmpeg) void import('./ffmpeg-engine').then((m) => m.terminateFFmpeg());
+      if (usingFfmpeg) ffmpegModule?.terminateFFmpeg();
     },
   };
 }

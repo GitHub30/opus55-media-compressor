@@ -162,6 +162,7 @@ const ko: typeof ja = {
   'err.no-webcodecs': '이 브라우저는 WebCodecs를 지원하지 않습니다.',
   'err.no-video': '동영상 트랙을 찾을 수 없습니다.',
   'err.no-frames': '프레임을 추출할 수 없습니다.',
+  'err.worker-error': '앱이 업데이트되었습니다. 페이지를 새로고침한 뒤 다시 시도하세요.',
   'err.failed': '변환에 실패했습니다.',
   'err.unknown-type': '지원하지 않는 파일 형식입니다.',
   'err.canceled': '취소됨',

@@ -162,6 +162,7 @@ const en: typeof ja = {
   'err.no-webcodecs': 'This browser does not support WebCodecs.',
   'err.no-video': 'No video track found.',
   'err.no-frames': 'No frames could be extracted.',
+  'err.worker-error': 'The app was updated. Reload the page and try again.',
   'err.failed': 'Conversion failed.',
   'err.unknown-type': 'Unsupported file type.',
   'err.canceled': 'Canceled',

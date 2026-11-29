@@ -162,6 +162,7 @@ const zh: typeof ja = {
   'err.no-webcodecs': '此浏览器不支持 WebCodecs。',
   'err.no-video': '未找到视频轨道。',
   'err.no-frames': '无法提取帧。',
+  'err.worker-error': '应用已更新。请重新加载页面后再试。',
   'err.failed': '转换失败。',
   'err.unknown-type': '不支持的文件类型。',
   'err.canceled': '已取消',

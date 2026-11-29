@@ -160,6 +160,7 @@ export default {
   'err.no-webcodecs': 'このブラウザはWebCodecsに対応していません。',
   'err.no-video': '動画トラックが見つかりませんでした。',
   'err.no-frames': 'フレームを取り出せませんでした。',
+  'err.worker-error': 'アプリが更新されました。ページを再読み込みしてからもう一度お試しください。',
   'err.failed': '変換に失敗しました。',
   'err.unknown-type': '対応していないファイル形式です。',
   'err.canceled': 'キャンセルしました',

@@ -162,6 +162,7 @@ const vi: typeof ja = {
   'err.no-webcodecs': 'Trình duyệt này không hỗ trợ WebCodecs.',
   'err.no-video': 'Không tìm thấy luồng video.',
   'err.no-frames': 'Không trích xuất được khung hình.',
+  'err.worker-error': 'Ứng dụng đã được cập nhật. Hãy tải lại trang rồi thử lại.',
   'err.failed': 'Chuyển đổi thất bại.',
   'err.unknown-type': 'Loại tệp không được hỗ trợ.',
   'err.canceled': 'Đã hủy',

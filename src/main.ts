@@ -151,6 +151,8 @@ interface Output {
   result: (TaskResult & { url: string; name: string }) | null;
   error: string | null;
   token: number;
+  /** clicks on Cancel / Re-run before this time are ignored */
+  armedAt: number;
   handle: RunHandle | null;
   el: HTMLElement;
   parts: Record<string, HTMLElement>;
@@ -269,6 +271,11 @@ class Job {
     this.relabel();
   }
 
+  dispose() {
+    URL.revokeObjectURL(this.thumbUrl);
+    this.el.querySelectorAll('video').forEach((v) => { v.removeAttribute('src'); v.load(); });
+  }
+
   setThumb() {
     const box = this.el.querySelector('.thumb')!;
     if (this.kind === 'video') {
@@ -294,13 +301,13 @@ class Job {
     }
     this.sub.textContent = bits.join(' · ');
     this.el.querySelector('.icon-btn')?.setAttribute('aria-label', `${t('btn.remove')}: ${this.file.name}`);
-    for (const o of this.outputs) { buildParams(this, o); renderOutput(this, o); }
+    for (const o of this.outputs) { buildParams(this, o, true); renderOutput(this, o); }
   }
 
   addOutput(type: TaskKind, params: AnyParams) {
     const o: Output = {
       id: `o${++outSeq}`, type, params, defaults: structuredClone(params), gifEngine: 'auto', status: 'queued', progress: null,
-      result: null, error: null, token: 0, handle: null, el: h('div', { class: 'out' }), parts: {},
+      result: null, error: null, token: 0, armedAt: 0, handle: null, el: h('div', { class: 'out' }), parts: {},
     };
     const p = o.parts;
     p.tag = h('span', { class: 'tag' });
@@ -324,8 +331,9 @@ class Job {
       try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': o.result.blob })]); toast(t('btn.copied')); } catch { /* ignore */ }
     });
     p.toggle.addEventListener('click', () => { p.params.hidden = !p.params.hidden; p.toggle.setAttribute('aria-expanded', String(!p.params.hidden)); });
-    p.cancel.addEventListener('click', () => cancelOutput(this, o));
-    p.rerun.addEventListener('click', () => rerun(this, o));
+    // Cancel and Re-run share a spot; ignore the second click of a double click / repeated key press.
+    p.cancel.addEventListener('click', () => { if (performance.now() >= o.armedAt) cancelOutput(this, o); });
+    p.rerun.addEventListener('click', () => { if (performance.now() >= o.armedAt) rerun(this, o); });
     p.actions = h('div', { class: 'actions' }, p.download, p.copy, p.toggle, p.cancel, p.rerun);
     o.el.append(h('div', { class: 'out-row' }, p.tag, p.status, p.sizes, p.pills), p.progress, p.notes, p.err, p.preview, p.actions, p.params);
     this.outputs.push(o);
@@ -342,8 +350,13 @@ function outLabel(o: Output): string {
   return ({ jpeg: 'JPEG', png: 'PNG', webp: 'WebP', avif: 'AVIF', gif: 'GIF' } as const)[(o.params as ImageParams).format];
 }
 
-function buildParams(job: Job, o: Output) {
+function buildParams(job: Job, o: Output, keepTyped = false) {
   const box = o.parts.params;
+  const typed = new Map<string, string | boolean>();
+  const focusedId = box.contains(document.activeElement) ? (document.activeElement as HTMLElement).id : '';
+  if (keepTyped) box.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select').forEach((el) => {
+    typed.set(el.id, el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : el.value);
+  });
   box.replaceChildren();
   const values = o.params as unknown as Record<string, unknown>;
   const inputs: Array<[Field, HTMLInputElement | HTMLSelectElement]> = [];
@@ -402,6 +415,12 @@ function buildParams(job: Job, o: Output) {
     o.parts.params.hidden = false;
   });
   box.append(h('div', { class: 'row-actions' }, apply, reset));
+  for (const [, el] of inputs) {
+    const v = typed.get(el.id);
+    if (v === undefined) continue;
+    if (typeof v === 'boolean') (el as HTMLInputElement).checked = v; else el.value = v;
+  }
+  if (focusedId) document.getElementById(focusedId)?.focus();
 }
 
 function setProgress(o: Output, v: number | null) {
@@ -535,6 +554,7 @@ function clearResult(o: Output) {
 }
 
 function rerun(job: Job, o: Output) {
+  o.armedAt = performance.now() + 600;
   if (o.status === 'running' || o.status === 'queued') cancelOutput(job, o, true);
   clearResult(o);
   o.error = null;
@@ -545,6 +565,7 @@ function rerun(job: Job, o: Output) {
 }
 
 function cancelOutput(job: Job, o: Output, silent = false) {
+  if (!silent) o.armedAt = performance.now() + 600;
   o.token++;
   o.handle?.cancel();
   o.handle = null;
@@ -566,7 +587,8 @@ function pump() {
   const next = queue.shift()!;
   running = next;
   void execute(next.job, next.out).finally(() => {
-    if (running?.out === next.out) running = null;
+    // compare the queue entry, not the Output: a re-run of the same Output is a different entry
+    if (running === next) running = null;
     pump();
   });
 }
@@ -689,6 +711,7 @@ function removeJob(job: Job) {
   for (const o of job.outputs) { if (o.status === 'running' || o.status === 'queued') cancelOutput(job, o, true); clearResult(o); }
   const i = jobs.indexOf(job);
   if (i >= 0) jobs.splice(i, 1);
+  job.dispose();
   job.el.remove();
   showResults();
 }
@@ -735,7 +758,16 @@ function bindIntake() {
   window.addEventListener('drop', (e: DragEvent) => {
     if (!hasFiles(e)) return;
     e.preventDefault(); depth = 0; overlay.hidden = true; dz.classList.remove('drag');
-    void addFiles(Array.from(e.dataTransfer?.files ?? []));
+    const items = Array.from(e.dataTransfer?.items ?? []);
+    const files: File[] = [];
+    for (const it of items) {
+      if (it.kind !== 'file') continue;
+      const entry = (it as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory: boolean } | null }).webkitGetAsEntry?.();
+      const f = it.getAsFile();
+      if (entry?.isDirectory) { if (f) toast(t('toast.unsupported', { name: f.name })); continue; }
+      if (f) files.push(f);
+    }
+    void addFiles(items.length ? files : Array.from(e.dataTransfer?.files ?? []));
   });
 
   window.addEventListener('paste', (e: ClipboardEvent) => {
@@ -785,7 +817,7 @@ function bindIntake() {
           const r = await cache.match(k);
           if (r) {
             const name = decodeURIComponent(r.headers.get('x-name') ?? 'shared');
-            files.push(new File([await r.blob()], name, { type: r.headers.get('content-type') ?? '' }));
+            files.push(new File([await r.blob()], name, { type: r.headers.get('x-type') ?? '' }));
           }
           await cache.delete(k);
         }
@@ -795,17 +827,18 @@ function bindIntake() {
   }
 
   $('#download-all').addEventListener('click', async () => {
-    const done = jobs.flatMap((j) => j.outputs).filter((o) => o.status === 'done' && o.result);
+    // snapshot: results may change (re-run) while blobs are being read
+    const done = jobs.flatMap((j) => j.outputs).filter((o) => o.status === 'done' && o.result).map((o) => ({ name: o.result!.name, blob: o.result!.blob }));
     if (!done.length) return;
     const { zip } = await import('fflate');
     const files: Record<string, [Uint8Array, { level: 0 }]> = {};
-    for (const o of done) {
-      let n = o.result!.name, k = 1;
-      while (files[n]) n = o.result!.name.replace(/(\.[^.]+)$/, `-${k++}$1`);
-      files[n] = [new Uint8Array(await o.result!.blob.arrayBuffer()), { level: 0 }];
+    for (const r of done) {
+      let n = r.name, k = 1;
+      while (files[n]) n = r.name.replace(/(\.[^.]+)$/, `-${k++}$1`);
+      files[n] = [new Uint8Array(await r.blob.arrayBuffer()), { level: 0 }];
     }
     zip(files, (err, data) => {
-      if (err) return;
+      if (err) { toast(t('err.failed')); return; }
       const url = URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
       const a = h('a', { href: url, download: `fitsize-${stamp()}.zip` });
       document.body.append(a); a.click(); a.remove();
@@ -903,7 +936,12 @@ function boot() {
           });
         });
       }).catch(() => undefined);
-      navigator.serviceWorker.addEventListener('controllerchange', () => { if (wantReload) { wantReload = false; location.reload(); } });
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (wantReload) { wantReload = false; location.reload(); return; }
+        // Another tab activated a new version: this tab's code is now stale.
+        if (hadController) toast(t('toast.update'), { label: t('toast.reload'), run: () => location.reload() });
+      });
     });
   }
 }
